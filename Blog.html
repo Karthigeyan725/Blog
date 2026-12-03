@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blog Platform (Zero-Setup)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 780px; margin: 2rem auto; padding: 0 1rem; color: #222; background: #f8f9fa; }
+    header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #e2e8f0; padding-bottom: 1rem; margin-bottom: 1.5rem; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 1.25rem; margin-bottom: 1rem; }
+    input, textarea { width: 100%; box-sizing: border-box; padding: 0.6rem; margin: 0.4rem 0 0.8rem; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; }
+    button { background: #2563eb; color: #fff; border: none; padding: 0.5rem 1rem; border-radius: 6px; cursor: pointer; font: inherit; margin-right: 0.4rem; }
+    button.secondary { background: #64748b; }
+    button.danger { background: #dc2626; }
+    .meta { font-size: 0.85rem; color: #64748b; margin-bottom: 0.75rem; }
+    .comment { background: #f1f5f9; padding: 0.75rem; border-radius: 6px; margin-top: 0.5rem; display: flex; justify-content: space-between; align-items: flex-start; }
+    .hidden { display: none; }
+    .error { color: #dc2626; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Blog Platform</h1>
+    <div id="user-bar"></div>
+  </header>
+
+  <section id="auth-section" class="card">
+    <h2 id="auth-title">Login</h2>
+    <p id="auth-error" class="error"></p>
+    <input id="auth-username" placeholder="Username" />
+    <input id="auth-password" type="password" placeholder="Password (min 4 chars)" />
+    <button onclick="submitAuth()">Submit</button>
+    <button class="secondary" onclick="toggleAuthMode()">Switch to Register</button>
+  </section>
+
+  <section id="editor-section" class="card hidden">
+    <h2 id="editor-title">New Post</h2>
+    <input type="hidden" id="edit-post-id" />
+    <input id="post-title" placeholder="Post title" />
+    <textarea id="post-content" rows="4" placeholder="Write your post..."></textarea>
+    <button onclick="savePost()">Publish</button>
+    <button class="secondary hidden" id="cancel-edit" onclick="resetEditor()">Cancel Edit</button>
+  </section>
+
+  <main id="posts-container"></main>
+
+  <script>
+    // LocalStorage Database Helpers
+    const getDB = (key) => JSON.parse(localStorage.getItem(key) || '[]');
+    const setDB = (key, data) => localStorage.setItem(key, JSON.stringify(data));
+    const esc = (str) => String(str).replace(/[&<>"']/g, (m) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+
+    let authMode = 'login';
+    let currentUser = JSON.parse(localStorage.getItem('blog_session') || 'null');
+
+    function updateUI() {
+      const loggedIn = Boolean(currentUser);
+      document.getElementById('auth-section').classList.toggle('hidden', loggedIn);
+      document.getElementById('editor-section').classList.toggle('hidden', !loggedIn);
+      document.getElementById('user-bar').innerHTML = loggedIn
+        ? `Signed in as <strong>${esc(currentUser.username)}</strong> <button class="secondary" onclick="logout()">Logout</button>`
+        : '';
+      renderPosts();
+    }
+
+    function toggleAuthMode() {
+      authMode = authMode === 'login' ? 'register' : 'login';
+      document.getElementById('auth-title').textContent = authMode === 'login' ? 'Login' : 'Register';
+      document.querySelector('#auth-section .secondary').textContent = authMode === 'login' ? 'Switch to Register' : 'Switch to Login';
+      document.getElementById('auth-error').textContent = '';
+    }
+
+    function submitAuth() {
+      const username = document.getElementById('auth-username').value.trim();
+      const password = document.getElementById('auth-password').value;
+      const errEl = document.getElementById('auth-error');
+      errEl.textContent = '';
+
+      if (!username || password.length < 4) {
+        errEl.textContent = 'Username and password (min 4 chars) required.';
+        return;
+      }
+
+      const users = getDB('blog_users');
+      if (authMode === 'register') {
+        if (users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
+          errEl.textContent = 'Username already taken.';
+          return;
+        }
+        const newUser = { id: Date.now(), username, password };
+        users.push(newUser);
+        setDB('blog_users', users);
+        currentUser = { id: newUser.id, username: newUser.username };
+      } else {
+        const user = users.find((u) => u.username === username && u.password === password);
+        if (!user) {
+          errEl.textContent = 'Invalid username or password.';
+          return;
+        }
+        currentUser = { id: user.id, username: user.username };
+      }
+
+      localStorage.setItem('blog_session', JSON.stringify(currentUser));
+      document.getElementById('auth-username').value = '';
+      document.getElementById('auth-password').value = '';
+      updateUI();
+    }
+
+    function logout() {
+      currentUser = null;
+      localStorage.removeItem('blog_session');
+      updateUI();
+    }
+
+    function savePost() {
+      const id = document.getElementById('edit-post-id').value;
+      const title = document.getElementById('post-title').value.trim();
+      const content = document.getElementById('post-content').value.trim();
+      if (!title || !content) return alert('Title and content are required.');
+
+      const posts = getDB('blog_posts');
+      if (id) {
+        const post = posts.find((p) => p.id === Number(id));
+        if (post && post.userId === currentUser.id) {
+          post.title = title;
+          post.content = content;
+        }
+      } else {
+        posts.unshift({
+          id: Date.now(),
+          userId: currentUser.id,
+          author: currentUser.username,
+          title,
+          content,
+          createdAt: new Date().toLocaleString(),
+          comments: []
+        });
+      }
+
+      setDB('blog_posts', posts);
+      resetEditor();
+      renderPosts();
+    }
+
+    function startEdit(id) {
+      const post = getDB('blog_posts').find((p) => p.id === id);
+      if (!post) return;
+      document.getElementById('edit-post-id').value = post.id;
+      document.getElementById('post-title').value = post.title;
+      document.getElementById('post-content').value = post.content;
+      document.getElementById('editor-title').textContent = 'Edit Post';
+      document.getElementById('cancel-edit').classList.remove('hidden');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function resetEditor() {
+      document.getElementById('edit-post-id').value = '';
+      document.getElementById('post-title').value = '';
+      document.getElementById('post-content').value = '';
+      document.getElementById('editor-title').textContent = 'New Post';
+      document.getElementById('cancel-edit').classList.add('hidden');
+    }
+
+    function deletePost(id) {
+      if (!confirm('Delete this post?')) return;
+      const posts = getDB('blog_posts').filter((p) => !(p.id === id && p.userId === currentUser.id));
+      setDB('blog_posts', posts);
+      renderPosts();
+    }
+
+    function addComment(postId) {
+      const input = document.getElementById(`comment-input-${postId}`);
+      const body = input.value.trim();
+      if (!body) return;
+
+      const posts = getDB('blog_posts');
+      const post = posts.find((p) => p.id === postId);
+      if (post) {
+        post.comments.push({
+          id: Date.now(),
+          userId: currentUser.id,
+          author: currentUser.username,
+          body
+        });
+        setDB('blog_posts', posts);
+        renderPosts();
+      }
+    }
+
+    function deleteComment(postId, commentId) {
+      const posts = getDB('blog_posts');
+      const post = posts.find((p) => p.id === postId);
+      if (post) {
+        post.comments = post.comments.filter((c) => !(c.id === commentId && c.userId === currentUser.id));
+        setDB('blog_posts', posts);
+        renderPosts();
+      }
+    }
+
+    function renderPosts() {
+      const posts = getDB('blog_posts');
+      const container = document.getElementById('posts-container');
+      if (!posts.length) {
+        container.innerHTML = '<p class="meta">No posts yet. Register or log in to write the first one!</p>';
+        return;
+      }
+
+      container.innerHTML = posts.map((p) => `
+        <article class="card">
+          <h3>${esc(p.title)}</h3>
+          <div class="meta">By ${esc(p.author)} • ${esc(p.createdAt)}</div>
+          <p style="white-space: pre-wrap;">${esc(p.content)}</p>
+          ${currentUser && currentUser.id === p.userId ? `
+            <div style="margin-bottom: 0.75rem;">
+              <button class="secondary" onclick="startEdit(${p.id})">Edit</button>
+              <button class="danger" onclick="deletePost(${p.id})">Delete</button>
+            </div>
+          ` : ''}
+          <div>
+            <strong>Comments (${p.comments.length})</strong>
+            ${p.comments.map((c) => `
+              <div class="comment">
+                <div><strong>${esc(c.author)}</strong>: ${esc(c.body)}</div>
+                ${currentUser && currentUser.id === c.userId ? `<button class="danger" onclick="deleteComment(${p.id}, ${c.id})">Delete</button>` : ''}
+              </div>
+            `).join('')}
+            ${currentUser ? `
+              <div style="margin-top: 0.75rem;">
+                <input id="comment-input-${p.id}" placeholder="Write a comment..." />
+                <button onclick="addComment(${p.id})">Post Comment</button>
+              </div>
+            ` : '<p class="meta">Log in to comment.</p>'}
+          </div>
+        </article>
+      `).join('');
+    }
+
+    updateUI();
+  </script>
+</body>
+</html>
